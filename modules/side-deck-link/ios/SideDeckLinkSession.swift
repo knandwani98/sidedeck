@@ -29,11 +29,16 @@ enum SideDeckLinkError: LocalizedError {
 }
 
 final class SideDeckLinkSession: @unchecked Sendable {
+    var onState: (([String: Any]) -> Void)?
+    var onDeck: (([[String: Any]]) -> Void)?
+
     private let queue = DispatchQueue(label: "app.sidedeck.link")
     private var browser: NWBrowser?
     private var connection: NWConnection?
     private var buffer = FrameBuffer()
-    private var waiters: [(MessageType, CheckedContinuation<Message, Error>)] = []
+    private var inbox: [Message] = []
+    private var waiters: [(id: UUID, type: MessageType, continuation: CheckedContinuation<Message, Error>)] = []
+    private var pendingRequestIds: [UUID: String?] = [:]
 
     func connect(pairingJSON: String, deviceId: String) async throws -> [String: Any] {
         let pairing = try PairingPayload.parse(pairingJSON)
@@ -50,36 +55,75 @@ final class SideDeckLinkSession: @unchecked Sendable {
         guard case .welcome(let payload) = welcome.payload else {
             throw SideDeckLinkError.failed("The Mac did not send welcome.")
         }
+
+        var buttons: [[String: Any]] = []
+        if let deckMessage = try? await receive(until: .deck, timeout: 2),
+           case .deck(let deck) = deckMessage.payload {
+            buttons = buttonDictionaries(deck)
+        }
+
+        if let stateMessage = try? await receive(until: .state, timeout: 2),
+           case .state(let state) = stateMessage.payload {
+            onState?(stateDictionary(state))
+        }
+
         return [
             "macName": payload.macName,
             "volume": payload.capabilities.volume,
-            "brightness": payload.capabilities.brightness
+            "brightness": payload.capabilities.brightness,
+            "buttons": buttons
         ]
     }
 
-    func mute() async throws -> [String: Any] {
+    func press(buttonId: String) async throws -> [String: Any] {
         guard connection != nil else { throw SideDeckLinkError.notConnected }
         let requestId = UUID().uuidString
         try await send(
             Message(
                 id: requestId,
                 type: .press,
-                payload: .press(PressPayload(buttonId: "mute"))
+                payload: .press(PressPayload(buttonId: buttonId))
             )
         )
-        let result = try await receive(until: .result)
+        let result = try await receive(until: .result, requestId: requestId, timeout: 8)
         guard case .result(let payload) = result.payload, payload.success else {
-            throw SideDeckLinkError.remote("Mute failed.")
+            if case .result(let failed) = result.payload {
+                throw SideDeckLinkError.remote(failed.errorCode ?? "The Mac could not run that button.")
+            }
+            throw SideDeckLinkError.failed("The Mac did not confirm that button.")
         }
-        let state = try await receive(until: .state)
+        let state = try await receive(until: .state, requestId: requestId, timeout: 4)
         guard case .state(let payload) = state.payload else {
             throw SideDeckLinkError.failed("The Mac did not send state.")
         }
-        return [
-            "volume": payload.volume,
-            "mute": payload.mute,
-            "brightness": payload.brightness
-        ]
+        return stateDictionary(payload)
+    }
+
+    func setValue(control: String, value: Double) async throws -> [String: Any] {
+        guard connection != nil else { throw SideDeckLinkError.notConnected }
+        guard let kind = ControlKind(rawValue: control) else {
+            throw SideDeckLinkError.failed("Unknown control \(control).")
+        }
+        let requestId = UUID().uuidString
+        try await send(
+            Message(
+                id: requestId,
+                type: .setValue,
+                payload: .setValue(SetValuePayload(control: kind, value: min(1, max(0, value))))
+            )
+        )
+        let result = try await receive(until: .result, requestId: requestId, timeout: 4)
+        guard case .result(let payload) = result.payload, payload.success else {
+            if case .result(let failed) = result.payload {
+                throw SideDeckLinkError.remote(failed.errorCode ?? "The Mac could not change that control.")
+            }
+            throw SideDeckLinkError.failed("The Mac did not confirm that control.")
+        }
+        let state = try await receive(until: .state, requestId: requestId, timeout: 4)
+        guard case .state(let statePayload) = state.payload else {
+            throw SideDeckLinkError.failed("The Mac did not send state.")
+        }
+        return stateDictionary(statePayload)
     }
 
     func disconnect() {
@@ -88,6 +132,7 @@ final class SideDeckLinkSession: @unchecked Sendable {
             self.connection?.cancel()
             self.browser = nil
             self.connection = nil
+            self.inbox.removeAll()
             self.failWaiters(SideDeckLinkError.notConnected)
         }
     }
@@ -128,6 +173,7 @@ final class SideDeckLinkSession: @unchecked Sendable {
             queue.async {
                 self.connection?.cancel()
                 self.buffer = FrameBuffer()
+                self.inbox.removeAll()
                 let connection = NWConnection(to: endpoint, using: Self.parameters(for: pairing))
                 self.connection = connection
                 var finished = false
@@ -170,12 +216,36 @@ final class SideDeckLinkSession: @unchecked Sendable {
         }
     }
 
-    private func receive(until type: MessageType) async throws -> Message {
+    private func receive(until type: MessageType, requestId: String? = nil, timeout: TimeInterval = 8) async throws -> Message {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
-                self.waiters.append((type, continuation))
+                if let index = self.inbox.firstIndex(where: { self.matches($0, type: type, requestId: requestId) }) {
+                    let message = self.inbox.remove(at: index)
+                    continuation.resume(returning: message)
+                    return
+                }
+                let waiterId = UUID()
+                self.waiters.append((waiterId, type, continuation))
+                self.pendingRequestIds[waiterId] = requestId
+                self.queue.asyncAfter(deadline: .now() + timeout) {
+                    if let index = self.waiters.firstIndex(where: { $0.id == waiterId }) {
+                        let waiter = self.waiters.remove(at: index)
+                        self.pendingRequestIds[waiterId] = nil
+                        waiter.continuation.resume(throwing: SideDeckLinkError.timeout)
+                    }
+                }
             }
         }
+    }
+
+    private func matches(_ message: Message, type: MessageType, requestId: String?) -> Bool {
+        guard message.type == type else { return false }
+        guard let requestId else { return true }
+        if message.id == requestId { return true }
+        if case .result(let payload) = message.payload {
+            return payload.requestId == requestId
+        }
+        return false
     }
 
     private func receiveLoop() {
@@ -200,9 +270,20 @@ final class SideDeckLinkSession: @unchecked Sendable {
                     failWaiters(SideDeckLinkError.remote(payload.message))
                     return
                 }
-                if let index = waiters.firstIndex(where: { $0.0 == message.type }) {
+                if case .state(let payload) = message.payload {
+                    onState?(stateDictionary(payload))
+                }
+                if case .deck(let payload) = message.payload {
+                    onDeck?(buttonDictionaries(payload))
+                }
+                if let index = waiters.firstIndex(where: { waiter in
+                    matches(message, type: waiter.type, requestId: pendingRequestIds[waiter.id] ?? nil)
+                }) {
                     let waiter = waiters.remove(at: index)
-                    waiter.1.resume(returning: message)
+                    pendingRequestIds[waiter.id] = nil
+                    waiter.continuation.resume(returning: message)
+                } else {
+                    inbox.append(message)
                 }
             }
         } catch {
@@ -212,9 +293,54 @@ final class SideDeckLinkSession: @unchecked Sendable {
 
     private func failWaiters(_ error: Error) {
         for waiter in waiters {
-            waiter.1.resume(throwing: error)
+            waiter.continuation.resume(throwing: error)
         }
         waiters.removeAll()
+        pendingRequestIds.removeAll()
+    }
+
+    private func buttonDictionaries(_ deck: ClientDeck) -> [[String: Any]] {
+        deck.pages.first?.buttons.map { button in
+            var dictionary: [String: Any] = [
+                "id": button.id,
+                "slot": button.slot,
+                "label": button.label,
+                "color": button.color,
+                "opacity": button.opacity ?? 1,
+                "icon": [
+                    "kind": button.icon.kind,
+                    "ref": button.icon.ref
+                ]
+            ]
+            if let onAppearance = button.onAppearance {
+                var appearance: [String: Any] = [
+                    "icon": [
+                        "kind": onAppearance.icon.kind,
+                        "ref": onAppearance.icon.ref
+                    ],
+                    "color": onAppearance.color,
+                    "opacity": onAppearance.opacity
+                ]
+                if let label = onAppearance.label {
+                    appearance["label"] = label
+                }
+                dictionary["onAppearance"] = appearance
+            }
+            if let activeWhen = button.activeWhen {
+                dictionary["activeWhen"] = activeWhen
+            }
+            return dictionary
+        } ?? []
+    }
+
+    private func stateDictionary(_ payload: StatePayload) -> [String: Any] {
+        [
+            "volume": payload.volume,
+            "mute": payload.mute,
+            "brightness": payload.brightness,
+            "runningButtons": payload.runningButtons,
+            "activeButtons": payload.activeButtons ?? []
+        ]
     }
 
     private static func parameters(for pairing: PairingPayload) -> NWParameters {

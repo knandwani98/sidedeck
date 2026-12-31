@@ -1,10 +1,17 @@
 import { NativeModule, requireNativeModule } from 'expo';
 
-import { MuteState, SideDeckLinkModuleEvents, WelcomeInfo } from './SideDeckLink.types';
+import {
+  ControlKind,
+  MacState,
+  SideDeckLinkModuleEvents,
+  WelcomeInfo,
+} from './SideDeckLink.types';
 
 declare class SideDeckLinkModule extends NativeModule<SideDeckLinkModuleEvents> {
   connect(pairingJSON: string, deviceId: string): Promise<WelcomeInfo>;
-  mute(): Promise<MuteState>;
+  press(buttonId: string): Promise<MacState>;
+  setValue(control: ControlKind, value: number): Promise<MacState>;
+  mute(): Promise<MacState>;
   disconnect(): void;
 }
 

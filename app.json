@@ -3,19 +3,23 @@
     "name": "SideDeck",
     "slug": "sidedeck",
     "version": "0.1.0",
-    "orientation": "portrait",
+    "orientation": "landscape",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "scheme": "sidedeck",
+    "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "app.sidedeck.client",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "SideDeck finds and controls your Mac on the local network.",
-        "NSBonjourServices": ["_sidedeck._tcp"],
+        "NSBonjourServices": [
+          "_sidedeck._tcp"
+        ],
         "NSCameraUsageDescription": "SideDeck uses the camera to scan the pairing code on your Mac."
       }
     },
     "plugins": [
+      "expo-router",
       "expo-dev-client",
       [
         "expo-camera",
@@ -26,6 +30,12 @@
         }
       ],
       "expo-secure-store"
-    ]
+    ],
+    "android": {
+      "package": "app.sidedeck.client"
+    },
+    "experiments": {
+      "typedRoutes": true
+    }
   }
 }

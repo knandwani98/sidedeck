@@ -12,4 +12,4 @@ The phone is a thin client. It scans the Mac pairing QR, stores the key in the K
 
 The protocol Swift files in the native module match `sd-companion/Packages/SideDeckProtocol`. The Expo module compiles that local copy.
 
-SideDeckLink browses `_sidedeck._tcp`, opens TLS 1.2 PSK with the scanned key, sends `hello`, and can `press` the `mute` button.
+SideDeckLink browses `_sidedeck._tcp`, opens TLS 1.2 PSK with the scanned key, sends `hello`, receives `welcome` and the client deck, and can `press` a button ID. The testing screen also sends `setValue` for volume and brightness. Live Mac volume, mute, and brightness arrive as `state`.
