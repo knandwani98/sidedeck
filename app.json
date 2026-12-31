@@ -1,25 +1,31 @@
 {
   "expo": {
-    "name": "sidedeck-app",
-    "slug": "sidedeck-app",
-    "version": "1.0.0",
+    "name": "SideDeck",
+    "slug": "sidedeck",
+    "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "app.sidedeck.client",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "SideDeck finds and controls your Mac on the local network.",
+        "NSBonjourServices": ["_sidedeck._tcp"],
+        "NSCameraUsageDescription": "SideDeck uses the camera to scan the pairing code on your Mac."
+      }
     },
-    "android": {
-      "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
-      },
-      "predictiveBackGestureEnabled": false
-    },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    }
+    "plugins": [
+      "expo-dev-client",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "SideDeck uses the camera to scan the pairing code on your Mac.",
+          "microphonePermission": "SideDeck does not use the microphone.",
+          "recordAudioAndroid": false
+        }
+      ],
+      "expo-secure-store"
+    ]
   }
 }

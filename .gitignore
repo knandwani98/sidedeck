@@ -29,8 +29,12 @@ yarn-error.*
 # macOS
 .DS_Store
 *.pem
+xcuserdata/
+*.xcuserstate
 
 # local env files
+.env
+.env.*
 .env*.local
 
 # typescript
@@ -39,3 +43,10 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Swift
+.build/
+.swiftpm/
+
+# local agent config
+.claude/
