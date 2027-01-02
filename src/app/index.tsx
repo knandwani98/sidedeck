@@ -1,18 +1,22 @@
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import { useCameraPermissions } from 'expo-camera';
 import { useRouter } from 'expo-router';
+import { useState } from 'react';
 import {
-  ActivityIndicator,
   Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from 'react-native';
+import Animated, { Easing, SlideInDown, SlideOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { GlassKey } from '@/components/GlassKey';
 import { Layout } from '@/components/Layout';
+import { PairScreen } from '@/components/PairScreen';
+import { ScanScreen, ScanStatusScreen } from '@/components/ScanScreen';
 import { useDeckSession } from '@/session/DeckSession';
+import { confirmForget } from '@/utils/confirmForget';
 import type { DeckButton, MacState } from '../../modules/side-deck-link/src/SideDeckLink.types';
 
 const GRID_COLS = 5;
@@ -25,14 +29,37 @@ export default function HomeScreen() {
   const { width, height } = useWindowDimensions();
   const landscape = width > height;
   const [permission, requestPermission] = useCameraPermissions();
-  const { screen, status, buttons, macState, onScanned, pressButton } = useDeckSession();
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [permissionDenied, setPermissionDenied] = useState(false);
+  const { screen, status, macName, paired, buttons, macState, onScanned, pressButton, forget } = useDeckSession();
+
+  function onForgetPress() {
+    confirmForget(macName, () => void forget());
+  }
+
+  if (screen !== 'scan' && cameraOpen) {
+    setCameraOpen(false);
+  }
+
+  async function openScanner() {
+    if (!permission?.granted) {
+      const result = await requestPermission();
+      if (!result.granted) {
+        setPermissionDenied(true);
+        return;
+      }
+    }
+    setPermissionDenied(false);
+    setCameraOpen(true);
+  }
 
   if (screen === 'loading' || screen === 'connecting') {
     return (
-      <Layout style={styles.centered}>
-        <ActivityIndicator color="#F5F5F7" />
-        <Text style={styles.status}>{status}</Text>
-      </Layout>
+      <ScanStatusScreen
+        status={status}
+        actionLabel={screen === 'connecting' ? `Forget ${macName}` : undefined}
+        onAction={screen === 'connecting' ? onForgetPress : undefined}
+      />
     );
   }
 
@@ -111,41 +138,36 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        <Text style={[styles.brand, styles.brandBottom, { bottom: insets.bottom + 4 }]}>SIDEDECK</Text>
-      </Layout>
-    );
-  }
-
-  if (!permission) {
-    return <Layout style={styles.centered} />;
-  }
-
-  if (!permission.granted) {
-    return (
-      <Layout style={styles.centered}>
-        <Text style={styles.brand}>SIDEDECK</Text>
-        <Text style={styles.permissionTitle}>Camera needed</Text>
-        <Text style={styles.status}>SideDeck uses the camera to scan the Mac pairing code.</Text>
-        <Pressable style={styles.allowButton} onPress={() => void requestPermission()}>
-          <Text style={styles.allowText}>Allow camera</Text>
-        </Pressable>
+        <Text style={[styles.brand, styles.brandBottom, { bottom: insets.bottom - 12 }]}>SIDEDECK</Text>
       </Layout>
     );
   }
 
   return (
-    <Layout style={styles.container}>
-      <CameraView
-        style={styles.camera}
-        facing="back"
-        barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-        onBarcodeScanned={({ data }) => void onScanned(data)}
+    <View style={styles.pairRoot}>
+      <PairScreen
+        status={status}
+        permissionDenied={permissionDenied || permission?.granted === false}
+        forgetLabel={paired ? `Forget ${macName}` : undefined}
+        onScan={() => void openScanner()}
+        onForget={paired ? onForgetPress : undefined}
       />
-      <View style={styles.footer}>
-        <Text style={styles.footerTitle}>Pair with your Mac</Text>
-        <Text style={styles.footerStatus}>{status}</Text>
-      </View>
-    </Layout>
+      {cameraOpen ? (
+        <Animated.View
+          entering={SlideInDown.duration(460).easing(Easing.out(Easing.cubic))}
+          exiting={SlideOutDown.duration(300).easing(Easing.in(Easing.cubic))}
+          style={styles.cameraReveal}
+        >
+          <ScanScreen
+            status={status}
+            onScanned={(data) => void onScanned(data)}
+            onClose={() => setCameraOpen(false)}
+            forgetLabel={paired ? `Forget ${macName}` : undefined}
+            onForget={paired ? onForgetPress : undefined}
+          />
+        </Animated.View>
+      ) : null}
+    </View>
   );
 }
 
@@ -228,22 +250,13 @@ function GearIcon({ size, color }: { size: number; color: string }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#000' },
-  camera: { flex: 1 },
-  footer: {
-    padding: 24,
-    backgroundColor: '#111113',
-    gap: 8,
-  },
-  footerTitle: { fontSize: 24, fontWeight: '600', color: '#fff' },
-  footerStatus: { fontSize: 16, color: '#C7C7CC', textAlign: 'center' },
-  centered: {
+  pairRoot: {
     flex: 1,
-    backgroundColor: '#1C1C1E',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-    gap: 16,
+    backgroundColor: '#000',
+  },
+  cameraReveal: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: '#000',
   },
   deck: {
     flex: 1,
@@ -269,16 +282,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     zIndex: 1,
   },
-  status: {
-    color: '#AEAEB2',
-    fontSize: 14,
-    textAlign: 'center',
-  },
-  permissionTitle: {
-    color: '#F5F5F7',
-    fontSize: 24,
-    fontWeight: '700',
-  },
   stage: {
     flex: 1,
     alignItems: 'center',
@@ -303,16 +306,5 @@ const styles = StyleSheet.create({
     borderColor: '#3A3A3C',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  allowButton: {
-    backgroundColor: '#F5F5F7',
-    paddingHorizontal: 28,
-    paddingVertical: 14,
-    borderRadius: 12,
-  },
-  allowText: {
-    color: '#1C1C1E',
-    fontSize: 18,
-    fontWeight: '600',
   },
 });

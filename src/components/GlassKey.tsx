@@ -1,5 +1,5 @@
 import { SymbolView } from 'expo-symbols';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, PixelRatio, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { DeckIcon } from '../../modules/side-deck-link/src/SideDeckLink.types';
 
@@ -54,7 +54,7 @@ export function GlassKey({
       ) : null}
       <View style={[styles.bezel, { borderRadius: radius }]} />
       {!empty ? (
-        <View pointerEvents="none" style={[styles.artwork, { opacity }]}>
+        <View pointerEvents="none" style={[styles.artwork, { opacity, borderRadius: radius }]}>
           <KeyArtwork icon={icon} size={size} symbolSize={symbolSize} radius={radius} />
         </View>
       ) : null}
@@ -108,10 +108,11 @@ function KeyArtwork({
   if (!icon?.ref) return null;
 
   if (icon.kind === 'image' || icon.kind === 'avatar') {
+    const pixelSize = PixelRatio.roundToNearestPixel(size);
     return (
       <Image
         source={{ uri: imageUri(icon.ref) }}
-        style={[styles.avatar, { borderRadius: radius }]}
+        style={{ width: pixelSize, height: pixelSize, borderRadius: radius }}
         resizeMode="cover"
       />
     );
@@ -172,15 +173,13 @@ const styles = StyleSheet.create({
   },
   artwork: {
     ...StyleSheet.absoluteFill,
+    overflow: 'hidden',
   },
   symbolWrap: {
     ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     paddingBottom: 12,
-  },
-  avatar: {
-    ...StyleSheet.absoluteFill,
   },
   label: {
     width: '100%',

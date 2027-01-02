@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-na
 
 import { Layout } from '@/components/Layout';
 import { useDeckSession } from '@/session/DeckSession';
+import { confirmForget } from '@/utils/confirmForget';
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -10,13 +11,14 @@ export default function SettingsScreen() {
   const landscape = width > height;
   const { screen, macName, forget } = useDeckSession();
 
-  if (screen !== 'connected') {
+  if (screen !== 'connected' && screen !== 'connecting') {
     return <Redirect href="/" />;
   }
 
-  async function onForget() {
-    await forget();
-    router.replace('/');
+  function onForget() {
+    confirmForget(macName, () => {
+      void forget().then(() => router.replace('/'));
+    });
   }
 
   return (
@@ -30,11 +32,11 @@ export default function SettingsScreen() {
       </View>
       <View style={styles.body}>
         <View style={styles.card}>
-          <Text style={styles.label}>Connected Mac</Text>
+          <Text style={styles.label}>{screen === 'connected' ? 'Connected Mac' : 'Paired Mac'}</Text>
           <Text style={styles.value}>{macName}</Text>
         </View>
-        <Pressable accessibilityRole="button" style={styles.forgetButton} onPress={() => void onForget()}>
-          <Text style={styles.forgetButtonText}>Forget this Mac</Text>
+        <Pressable accessibilityRole="button" style={styles.forgetButton} onPress={onForget}>
+          <Text style={styles.forgetButtonText}>Forget {macName}</Text>
         </Pressable>
       </View>
     </Layout>

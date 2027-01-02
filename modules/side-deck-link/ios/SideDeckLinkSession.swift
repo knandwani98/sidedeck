@@ -156,8 +156,13 @@ final class SideDeckLinkSession: @unchecked Sendable {
                     }
                 }
                 browser.stateUpdateHandler = { state in
-                    if case .failed(let error) = state {
+                    switch state {
+                    case .failed(let error):
                         finish(.failure(error))
+                    case .cancelled:
+                        finish(.failure(SideDeckLinkError.macNotFound))
+                    default:
+                        break
                     }
                 }
                 browser.start(queue: self.queue)
@@ -177,22 +182,30 @@ final class SideDeckLinkSession: @unchecked Sendable {
                 let connection = NWConnection(to: endpoint, using: Self.parameters(for: pairing))
                 self.connection = connection
                 var finished = false
+                let finish: (Result<Void, Error>) -> Void = { result in
+                    guard !finished else { return }
+                    finished = true
+                    continuation.resume(with: result)
+                }
                 connection.stateUpdateHandler = { state in
                     switch state {
                     case .ready:
-                        guard !finished else { return }
-                        finished = true
                         self.receiveLoop()
-                        continuation.resume()
+                        finish(.success(()))
                     case .failed(let error):
-                        guard !finished else { return }
-                        finished = true
-                        continuation.resume(throwing: error)
+                        finish(.failure(error))
+                    case .cancelled:
+                        finish(.failure(SideDeckLinkError.notConnected))
                     default:
                         break
                     }
                 }
                 connection.start(queue: self.queue)
+                self.queue.asyncAfter(deadline: .now() + 8) {
+                    guard !finished else { return }
+                    connection.cancel()
+                    finish(.failure(SideDeckLinkError.timeout))
+                }
             }
         }
     }
